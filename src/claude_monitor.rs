@@ -74,7 +74,11 @@ impl ClaudeState {
     /// into the JSONL, **without** the `[1m]` suffix even when the
     /// session is running the 1M variant. Opus 4.6 ships with a 1M
     /// context by default for Pro / Max users, so it's treated as 1M
-    /// here. Sonnet and Haiku still default to 200K; the explicit
+    /// here. Per the official models overview, Opus 4.6 / 4.7 / 4.8 /
+    /// 5.x, Sonnet 4.6 / 5.x, Haiku 5.5, and every Fable / Mythos model
+    /// also have a 1M context window. Other models (Opus 4.5 and
+    /// earlier, Sonnet 4.5 and earlier, Haiku 4.5) still fall through
+    /// to 200K; the explicit
     /// `[1m]` / `-1m` suffix path catches any future model that does
     /// spell it out.
     pub fn context_limit(&self) -> u64 {
@@ -82,6 +86,16 @@ impl ClaudeState {
             Some(m) if m.contains("[1m]") || m.contains("-1m") => 1_000_000,
             // Opus 4.6+: 1M context is default.
             Some(m) if m.contains("opus-4-6") => 1_000_000,
+            Some(m) if m.contains("opus-4-7") => 1_000_000,
+            Some(m) if m.contains("opus-4-8") => 1_000_000,
+            // Opus 5 / 5.5 / 5.6 (`opus-5` also matches `opus-5-5` etc.).
+            Some(m) if m.contains("opus-5") => 1_000_000,
+            // Sonnet 4.6+ and Sonnet 5 / 5.5 / 5.6.
+            Some(m) if m.contains("sonnet-4-6") => 1_000_000,
+            Some(m) if m.contains("sonnet-5") => 1_000_000,
+            Some(m) if m.contains("haiku-5-5") => 1_000_000,
+            // Fable / Mythos: every released model is 1M.
+            Some(m) if m.contains("fable") || m.contains("mythos") => 1_000_000,
             Some(m) if m.contains("haiku") => 200_000,
             Some(m) if m.contains("sonnet") => 200_000,
             Some(m) if m.contains("opus") => 200_000,
@@ -616,10 +630,71 @@ mod tests {
         state.model = Some("claude-opus-4-5".to_string());
         assert_eq!(state.context_limit(), 200_000);
 
-        // Sonnet / Haiku default to 200K.
-        state.model = Some("claude-sonnet-4-6".to_string());
+        // Sonnet 4.5 / Haiku 4.5 stay at 200K.
+        state.model = Some("claude-sonnet-4-5-20250929".to_string());
         assert_eq!(state.context_limit(), 200_000);
         state.model = Some("claude-haiku-4-5".to_string());
         assert_eq!(state.context_limit(), 200_000);
+    }
+
+    #[test]
+    fn test_context_limit_5_6_generation_and_haiku_5_5_are_1m() {
+        let mut state = ClaudeState::default();
+        for model in [
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "claude-haiku-5-5",
+            "claude-opus-5-6[1m]",
+            "global.anthropic.claude-opus-5-6",
+            "claude-sonnet-5-6-20261201",
+        ] {
+            state.model = Some(model.to_string());
+            assert_eq!(state.context_limit(), 1_000_000, "{model}");
+        }
+
+        // Other models keep their existing classification.
+        for model in ["claude-haiku-4-5", "claude-opus-4-5"] {
+            state.model = Some(model.to_string());
+            assert_eq!(state.context_limit(), 200_000, "{model}");
+        }
+    }
+
+    #[test]
+    fn test_context_limit_matches_official_1m_models() {
+        let mut state = ClaudeState::default();
+        for model in [
+            "claude-opus-5-5",
+            "claude-opus-5",
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-sonnet-5-5",
+            "claude-sonnet-5",
+            "claude-sonnet-4-6",
+            "claude-fable-5-2",
+            "claude-fable-5-1",
+            "claude-fable-5",
+            "claude-mythos-5-2",
+            "claude-mythos-5-1",
+            "claude-mythos-5",
+            "global.anthropic.claude-fable-5-2",
+        ] {
+            state.model = Some(model.to_string());
+            assert_eq!(state.context_limit(), 1_000_000, "{model}");
+        }
+
+        // Official 200K models, including dated ids whose digits must not
+        // be mistaken for a 1M generation.
+        for model in [
+            "claude-opus-4-5-20251101",
+            "claude-opus-4-1-20250805",
+            "claude-opus-4-20250514",
+            "claude-sonnet-4-5-20250929",
+            "claude-sonnet-4-20250514",
+            "claude-haiku-4-5-20251001",
+            "claude-3-5-sonnet-20241022",
+        ] {
+            state.model = Some(model.to_string());
+            assert_eq!(state.context_limit(), 200_000, "{model}");
+        }
     }
 }
